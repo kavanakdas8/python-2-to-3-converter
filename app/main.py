@@ -20,14 +20,13 @@ client = genai.Client(api_key=api_key)
 
 app = FastAPI(title="Python 2 to 3 Migration API")
 
-# Allow Next.js requests
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-    "http://localhost:3000",
-    "http://127.0.0.1:3000",
-    "https://python2to3.vercel.app",
-],
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "https://python-2-to-3-converter.vercel.app",
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
