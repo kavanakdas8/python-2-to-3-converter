@@ -52,7 +52,8 @@ export default function ConvertPage() {
     setChanges([]);
 
     try {
-      const response = await fetch("http://localhost:8000/convert", {
+      const response = await fetch(
+        `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"}/convert`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
