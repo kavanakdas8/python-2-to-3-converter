@@ -38,7 +38,7 @@ export default function ConvertPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const [changes, setChanges] = useState<{name: string, old: string, new: string}[]>([]);
+  const [changes, setChanges] = useState<{ name: string, old: string, new: string }[]>([]);
 
   const handleConvert = async () => {
     if (!inputCode.trim()) {
@@ -52,8 +52,7 @@ export default function ConvertPage() {
     setChanges([]);
 
     try {
-      const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-      const response = await fetch(`${apiUrl}/convert`, {
+      const response = await fetch("http://localhost:8000/convert", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -116,7 +115,7 @@ export default function ConvertPage() {
 
       {/* Navigation */}
       <nav className="relative z-10 flex items-center gap-6 px-6 py-4 border-b border-white/[0.06] bg-[#050505]/90 backdrop-blur-md">
-        
+
         <Link
           href="/"
           className="flex items-center gap-2 text-xs font-medium text-neutral-400 hover:text-white transition-colors"
@@ -140,7 +139,7 @@ export default function ConvertPage() {
 
       {/* Main Content */}
       <main className="relative z-10 flex-1 flex flex-col max-w-[1400px] mx-auto w-full p-6">
-        
+
         {/* Header */}
         <div className="mb-8 pt-2">
           <span className="text-[10px] uppercase tracking-[0.2em] text-neutral-500 font-mono mb-3 block">
@@ -166,7 +165,7 @@ export default function ConvertPage() {
 
         {/* Workspace */}
         <div className="flex flex-col lg:flex-row items-center lg:items-stretch gap-6 flex-1 min-h-[500px]">
-          
+
           {/* Python 2 Editor */}
           <div className="flex-1 w-full flex flex-col min-w-0 border border-white/[0.08] rounded-xl overflow-hidden bg-[#0A0A0A]">
             {/* Editor Header */}

@@ -23,7 +23,11 @@ app = FastAPI(title="Python 2 to 3 Migration API")
 # Allow Next.js requests
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origins=[
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "https://python2to3.vercel.app",
+],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -38,47 +42,61 @@ Requirements:
 3. Do not include markdown formatting or backticks (e.g. no ```python or ```) unless explicitly asked; output strictly raw code.
 """
 
+MODELS = ["gemini-3.6-flash", "gemini-2.5-flash", "gemini-2.5-flash-lite"]
+
+
 class ConversionRequest(BaseModel):
     code: str = Field(..., description="Legacy Python 2 source code")
 
+
 class ConversionResponse(BaseModel):
     converted_code: str
+
 
 @app.post("/convert", response_model=ConversionResponse)
 async def convert_python2_to_python3(request: ConversionRequest):
     if not request.code.strip():
         raise HTTPException(status_code=400, detail="Input code cannot be empty.")
 
-    max_retries = 3
-    delay = 2
+    last_error = None
 
-    for attempt in range(max_retries):
-        try:
-            response = await client.aio.models.generate_content(
-                model="gemini-3.6-flash",
-                contents=request.code,
-                config=types.GenerateContentConfig(
-                    system_instruction=SYSTEM_PROMPT,
-                    temperature=0.1,
+    for model_name in MODELS:
+        for attempt in range(2):
+            try:
+                response = await client.aio.models.generate_content(
+                    model=model_name,
+                    contents=request.code,
+                    config=types.GenerateContentConfig(
+                        system_instruction=SYSTEM_PROMPT,
+                        temperature=0.1,
+                    ),
                 )
-            )
 
-            result_text = response.text.strip()
-            if result_text.startswith("```python"):
-                result_text = result_text[9:]
-            elif result_text.startswith("```"):
-                result_text = result_text[3:]
-            if result_text.endswith("```"):
-                result_text = result_text[:-3]
+                result_text = response.text.strip()
+                if result_text.startswith("```python"):
+                    result_text = result_text[9:]
+                elif result_text.startswith("```"):
+                    result_text = result_text[3:]
+                if result_text.endswith("```"):
+                    result_text = result_text[:-3]
 
-            return ConversionResponse(converted_code=result_text.strip())
+                return ConversionResponse(converted_code=result_text.strip())
 
-        except Exception as e:
-            if ("503" in str(e) or "UNAVAILABLE" in str(e)) and attempt < max_retries - 1:
-                await asyncio.sleep(delay)
-                delay *= 2
-                continue
-            raise HTTPException(status_code=500, detail=f"Gemini API error: {str(e)}")
+            except Exception as e:
+                last_error = e
+                err_str = str(e)
+                if "503" in err_str or "UNAVAILABLE" in err_str or "429" in err_str:
+                    await asyncio.sleep(1.5 * (attempt + 1))
+                    continue
+                if "404" in err_str or "NOT_FOUND" in err_str:
+                    break
+                raise HTTPException(status_code=500, detail=f"Gemini API error: {err_str}")
+
+    raise HTTPException(
+        status_code=503,
+        detail=f"All models are currently busy. Last error: {last_error}",
+    )
+
 
 @app.get("/health")
 def health_check():
