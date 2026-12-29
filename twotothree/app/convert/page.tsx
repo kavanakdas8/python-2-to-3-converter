@@ -52,8 +52,7 @@ export default function ConvertPage() {
     setChanges([]);
 
     try {
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"}/convert`, {
+      const response = await fetch("https://python-2-to-3-converter.onrender.com/convert", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
