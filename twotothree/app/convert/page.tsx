@@ -1,9 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ChangeEvent } from "react";
 import Link from "next/link";
-import { ArrowLeft, Check, Copy, ArrowRight } from "lucide-react";
+import { ArrowLeft, Check, Copy, ArrowRight, Upload } from "lucide-react";
 import { LogoIcon } from "@/components/hero/logo-icon";
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 const DEMO_CODE = `print "Welcome to Python 2"
 
@@ -14,7 +16,7 @@ for i in xrange(5):
 
 function detectChanges(oldCode: string, newCode: string) {
   const changes = [];
-  if (oldCode.match(/print\s+["'].*["']/) && newCode.includes('print(')) {
+  if (oldCode.match(/print\s+["'].*["']/) && newCode.includes("print(")) {
     changes.push({ name: "print statement", old: "Python 2", new: "Python 3" });
   }
   if (oldCode.includes("xrange(") && newCode.includes("range(")) {
@@ -36,9 +38,10 @@ export default function ConvertPage() {
   const [inputCode, setInputCode] = useState("");
   const [outputCode, setOutputCode] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const [changes, setChanges] = useState<{ name: string, old: string, new: string }[]>([]);
+  const [changes, setChanges] = useState<{ name: string; old: string; new: string }[]>([]);
 
   const handleConvert = async () => {
     if (!inputCode.trim()) {
@@ -52,7 +55,7 @@ export default function ConvertPage() {
     setChanges([]);
 
     try {
-      const response = await fetch("https://python-2-to-3-converter.onrender.com/convert", {
+      const response = await fetch(`${API_URL}/convert`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -75,6 +78,42 @@ export default function ConvertPage() {
       setError(err.message || "Something went wrong. Please try again.");
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleFileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setIsUploading(true);
+    setError(null);
+    setOutputCode("");
+    setChanges([]);
+
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+
+      const response = await fetch(`${API_URL}/convert-file`, {
+        method: "POST",
+        body: formData,
+      });
+
+      if (!response.ok) {
+        if (response.status === 503) {
+          throw new Error("Service unavailable or rate limited. Please try again later.");
+        }
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.detail || "File conversion failed.");
+      }
+
+      const data = await response.json();
+      setOutputCode(data.converted_code);
+    } catch (err: any) {
+      setError(err.message || "Something went wrong while uploading the file. Please try again.");
+    } finally {
+      e.target.value = "";
+      setIsUploading(false);
     }
   };
 
@@ -115,7 +154,6 @@ export default function ConvertPage() {
 
       {/* Navigation */}
       <nav className="relative z-10 flex items-center gap-6 px-6 py-4 border-b border-white/[0.06] bg-[#050505]/90 backdrop-blur-md">
-
         <Link
           href="/"
           className="flex items-center gap-2 text-xs font-medium text-neutral-400 hover:text-white transition-colors"
@@ -134,12 +172,10 @@ export default function ConvertPage() {
           <span className="text-neutral-600 hidden sm:inline">/</span>
           <span className="text-sm text-neutral-400 font-medium">Converter</span>
         </div>
-
       </nav>
 
       {/* Main Content */}
       <main className="relative z-10 flex-1 flex flex-col max-w-[1400px] mx-auto w-full p-6">
-
         {/* Header */}
         <div className="mb-8 pt-2">
           <span className="text-[10px] uppercase tracking-[0.2em] text-neutral-500 font-mono mb-3 block">
@@ -149,7 +185,7 @@ export default function ConvertPage() {
             Modernize your code.
           </h1>
           <p className="text-sm text-neutral-400">
-            Paste your Python 2 code and we'll handle the upgrade.
+            Paste your Python 2 code and we&apos;ll handle the upgrade.
           </p>
         </div>
 
@@ -165,7 +201,6 @@ export default function ConvertPage() {
 
         {/* Workspace */}
         <div className="flex flex-col lg:flex-row items-center lg:items-stretch gap-6 flex-1 min-h-[500px]">
-
           {/* Python 2 Editor */}
           <div className="flex-1 w-full flex flex-col min-w-0 border border-white/[0.08] rounded-xl overflow-hidden bg-[#0A0A0A]">
             {/* Editor Header */}
@@ -189,7 +224,7 @@ export default function ConvertPage() {
             <textarea
               value={inputCode}
               onChange={(e) => setInputCode(e.target.value)}
-              disabled={isLoading}
+              disabled={isLoading || isUploading}
               placeholder="Paste your Python 2 code here..."
               className="flex-1 w-full p-5 text-[13px] font-mono text-neutral-300 bg-transparent placeholder:text-neutral-700 focus:outline-none resize-none leading-relaxed whitespace-pre"
               spellCheck="false"
@@ -197,20 +232,46 @@ export default function ConvertPage() {
           </div>
 
           {/* Convert Action */}
-          <div className="flex items-center justify-center shrink-0">
+          <div className="flex flex-col items-center justify-center gap-3 shrink-0">
             <button
               onClick={handleConvert}
-              disabled={isLoading || !inputCode.trim()}
-              className="group bg-white hover:bg-neutral-200 text-black font-medium text-sm px-5 py-3 lg:px-4 lg:py-2.5 rounded-md shadow-2xl flex items-center gap-2 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed border border-white/10"
+              disabled={isLoading || isUploading || !inputCode.trim()}
+              className="group w-full justify-center whitespace-nowrap bg-white hover:bg-neutral-200 text-black font-medium text-sm px-5 py-3 lg:px-4 lg:py-2.5 rounded-md shadow-2xl flex items-center gap-2 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed border border-white/10"
             >
               {isLoading ? (
                 <span className="text-neutral-600">Converting...</span>
               ) : outputCode ? (
-                <>Converted <Check className="w-3.5 h-3.5" /></>
+                <>
+                  Converted <Check className="w-3.5 h-3.5" />
+                </>
               ) : (
-                <>Convert <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" /></>
+                <>
+                  Convert <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                </>
               )}
             </button>
+
+            <label
+              className={`w-full justify-center whitespace-nowrap bg-white/5 backdrop-blur-md border border-white/10 text-cyan-300 hover:border-cyan-400/50 hover:bg-cyan-500/10 font-medium text-sm px-5 py-3 lg:px-4 lg:py-2.5 rounded-md flex items-center gap-2 transition-all duration-200 ${isUploading || isLoading
+                  ? "opacity-50 cursor-not-allowed pointer-events-none"
+                  : "cursor-pointer"
+                }`}
+            >
+              <input
+                type="file"
+                onChange={handleFileUpload}
+                disabled={isUploading || isLoading}
+                className="hidden"
+              />
+              {isUploading ? (
+                <span>Converting...</span>
+              ) : (
+                <>
+                  <Upload className="w-3.5 h-3.5" />
+                  Upload File
+                </>
+              )}
+            </label>
           </div>
 
           {/* Python 3 Editor */}
@@ -239,12 +300,11 @@ export default function ConvertPage() {
             <textarea
               readOnly
               value={outputCode}
-              placeholder={isLoading ? "Converting..." : "Your modernized code will appear here..."}
+              placeholder={isLoading || isUploading ? "Converting..." : "Your modernized code will appear here..."}
               className="flex-1 w-full p-5 text-[13px] font-mono text-white bg-transparent placeholder:text-neutral-700 focus:outline-none resize-none leading-relaxed whitespace-pre"
               spellCheck="false"
             />
           </div>
-
         </div>
 
         {/* Status / Changes Section */}

@@ -2,7 +2,7 @@ import os
 import asyncio
 from pathlib import Path
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from google import genai
@@ -33,12 +33,16 @@ app.add_middleware(
 )
 
 SYSTEM_PROMPT = """
-You are an expert Python migration tool. 
-Your sole responsibility is to convert legacy Python 2 code into clean, idiomatic, and valid Python 3 code.
-Requirements:
-1. Handle differences like print statements, integer division, xrange/range, dict methods (.iteritems(), .keys()), exception handling syntax, unicode/str changes, and renamed modules (e.g., ConfigParser -> configparser, urllib2 -> urllib.request).
-2. Output ONLY the translated Python 3 code. Do not wrap in conversational text.
-3. Do not include markdown formatting or backticks (e.g. no ```python or ```) unless explicitly asked; output strictly raw code.
+You are an expert Python migration and FastAPI architecture tool.
+Your responsibility is to convert legacy Python 2 code into clean, idiomatic, and valid Python 3 code organized in a standard FastAPI project directory format.
+
+Migration Requirements:
+1. Handle Python 2-to-3 differences including print statements, integer division, xrange/range, dict methods (.iteritems(), .keys()), exception handling syntax, unicode/str changes, and renamed modules (e.g., ConfigParser -> configparser, urllib2 -> urllib.request).
+2. Output strictly in this format:
+   - A directory tree at the top (e.g., app/main.py, app/schemas.py, app/services.py, requirements.txt).
+   - Each file's full converted Python 3 code clearly separated with its relative file path as a heading (e.g., ### app/main.py).
+3. Do not include conversational text or introductory/closing commentary.
+4. Do not wrap the entire output in outer markdown backticks; keep raw code cleanly separated under each file heading.
 """
 
 MODELS = ["gemini-3.6-flash", "gemini-2.5-flash", "gemini-2.5-flash-lite"]
@@ -52,11 +56,7 @@ class ConversionResponse(BaseModel):
     converted_code: str
 
 
-@app.post("/convert", response_model=ConversionResponse)
-async def convert_python2_to_python3(request: ConversionRequest):
-    if not request.code.strip():
-        raise HTTPException(status_code=400, detail="Input code cannot be empty.")
-
+async def generate_with_fallback(prompt_content: str) -> str:
     last_error = None
 
     for model_name in MODELS:
@@ -64,7 +64,7 @@ async def convert_python2_to_python3(request: ConversionRequest):
             try:
                 response = await client.aio.models.generate_content(
                     model=model_name,
-                    contents=request.code,
+                    contents=prompt_content,
                     config=types.GenerateContentConfig(
                         system_instruction=SYSTEM_PROMPT,
                         temperature=0.1,
@@ -79,7 +79,7 @@ async def convert_python2_to_python3(request: ConversionRequest):
                 if result_text.endswith("```"):
                     result_text = result_text[:-3]
 
-                return ConversionResponse(converted_code=result_text.strip())
+                return result_text.strip()
 
             except Exception as e:
                 last_error = e
@@ -95,6 +95,28 @@ async def convert_python2_to_python3(request: ConversionRequest):
         status_code=503,
         detail=f"All models are currently busy. Last error: {last_error}",
     )
+
+
+@app.post("/convert", response_model=ConversionResponse)
+async def convert_python2_to_python3(request: ConversionRequest):
+    if not request.code.strip():
+        raise HTTPException(status_code=400, detail="Input code cannot be empty.")
+
+    converted = await generate_with_fallback(request.code)
+    return ConversionResponse(converted_code=converted)
+
+
+@app.post("/convert-file")
+async def convert_python2_file(file: UploadFile = File(...)):
+    content = (await file.read()).decode("utf-8", errors="replace")
+    if not content.strip():
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+
+    converted = await generate_with_fallback(f"Filename: {file.filename}\n\n{content}")
+    return {
+        "filename": file.filename,
+        "converted_code": converted,
+    }
 
 
 @app.get("/health")
