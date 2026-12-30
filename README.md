@@ -2,9 +2,9 @@
 
 **Modernize legacy Python 2 code into Python 3 with AI.**
 
-ModernizePy is an AI code migration tool that helps developers migrate legacy Python 2 code to modern Python 3. It supports pasted code and Python file uploads, generates structured FastAPI project output, and highlights common syntax changes to make migrations easier to review.
+ModernizePy is a full-stack web application that helps developers migrate legacy Python 2 code to modern Python 3. Powered by Google Gemini, it supports pasted code and Python file uploads, generates structured FastAPI project output, highlights common syntax changes, and lets users download the generated project as a ZIP archive.
 
-[Live application](https://python-2-to-3-converter.vercel.app/) 
+[Live application](https://python-2-to-3-converter.vercel.app/) · [Backend health check](https://python-2-to-3-converter.onrender.com/health)
 
 ![Next.js](https://img.shields.io/badge/Next.js-000000?logo=nextdotjs&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
@@ -19,7 +19,9 @@ ModernizePy is an AI code migration tool that helps developers migrate legacy Py
 - **Structured output:** Generate a suggested FastAPI directory tree and associated file contents.
 - **Change detection:** Identify common migrations such as `print`, `xrange()`, `raw_input()`, dictionary methods and integer division.
 - **Built-in example:** Load a sample Python 2 snippet to try the converter.
-- **Clipboard support:** Copy generated code with a single action.
+- **File previews and syntax highlighting:** Browse generated file sections and review highlighted Python output.
+- **Clipboard support:** Copy the selected generated file with a single action.
+- **Project downloads:** Download the generated FastAPI project as an in-memory ZIP archive, preserving its relative file paths. Standalone, valid Python output can be returned as `.py`; unstructured output can be returned as `.txt`.
 - **Resilient AI integration:** Retry transient errors and fall back to alternative configured Gemini models.
 - **Minimal interface:** A dark, developer-focused workspace with dedicated input and output panels.
 
@@ -29,7 +31,8 @@ ModernizePy is an AI code migration tool that helps developers migrate legacy Py
 2. Paste Python 2 source code, load the demo, or upload a Python file.
 3. Submit the source code to the FastAPI backend.
 4. The backend sends the migration request to Gemini and returns the generated result.
-5. Review the suggested changes and copy the output for further testing.
+5. Review the suggested changes, browse generated files, and copy code or download the generated project.
+6. Extract the ZIP archive, inspect the files, and test the migrated code before running it.
 
 ```mermaid
 flowchart LR
@@ -39,6 +42,8 @@ flowchart LR
     G -->|Generated Python 3 output| B
     B -->|JSON response| F
     F -->|Review and copy| U
+    F -->|POST /download| D[In-memory file packaging]
+    D -->|ZIP or supported single-file output| F
 ```
 
 ## Example migration
@@ -82,7 +87,7 @@ This is an illustrative syntax migration. Actual generated output may include a 
 ```text
 python-2-to-3-converter/
 ├── app/
-│   └── main.py                  # FastAPI backend and Gemini integration
+│   └── main.py                  # Conversion API, Gemini fallback and ZIP packaging
 ├── requirements.txt             # Backend dependencies
 ├── .gitignore
 ├── README.md
@@ -182,7 +187,7 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000).
 
-> **Local API configuration:** In the documented implementation, the frontend uses hardcoded production Render URLs in `twotothree/app/convert/page.tsx`. To test against a local backend, point the existing conversion requests to `http://localhost:8000/convert` and `http://localhost:8000/convert-file`. Restore the production URLs before deploying, or introduce a configurable frontend API base URL in a separate change.
+> **Local API configuration:** The frontend defaults to `http://localhost:8000` in development and the hosted Render service in production. Set `NEXT_PUBLIC_API_URL` in `twotothree/.env.local` to override this default. The same base URL is used by conversion and download requests.
 
 ## Environment variables
 
@@ -190,7 +195,18 @@ Open [http://localhost:3000](http://localhost:3000).
 | --- | --- | --- | --- |
 | `GEMINI_API_KEY` | Root `.env` locally; Render environment in production | Yes | Authenticates backend requests to Google Gemini. |
 
-The documented frontend implementation does not require `NEXT_PUBLIC_API_URL` because its production API URLs are hardcoded.
+| `NEXT_PUBLIC_API_URL` | Frontend `twotothree/.env.local` or Vercel environment | No | Overrides the default API base URL. |
+
+### Planned provider expansion
+
+Groq and NVIDIA NIM are proposed additional fallback providers. The GitHub backend inspected for this documentation still uses Gemini only. After implementing and testing the additional integrations, configure their keys on the backend:
+
+```dotenv
+GROQ_API_KEY=your_groq_api_key
+NVIDIA_API_KEY=your_nvidia_api_key
+```
+
+The intended fallback order is Gemini → Groq → NVIDIA. These optional keys do not activate additional providers until the corresponding backend code and dependencies are added. Never put provider API keys in frontend environment variables.
 
 ## API reference
 
@@ -201,6 +217,7 @@ Production base URL: `https://python-2-to-3-converter.onrender.com`
 | GET | `/health` | Check backend availability. |
 | POST | `/convert` | Convert pasted Python 2 code. |
 | POST | `/convert-file` | Convert an uploaded Python file. |
+| POST | `/download` | Package converted output as a downloadable ZIP, Python file, or text file. |
 
 ### POST /convert
 
@@ -237,11 +254,45 @@ Response body (JSON):
 }
 ```
 
+### POST /download
+
+Request body (JSON):
+
+```json
+{
+  "code": "<converted_code from the conversion response>",
+  "filename": "legacy.py"
+}
+```
+
+The optional `filename` field controls the download's base name. The endpoint returns a binary attachment, not a JSON response, with an appropriate Content-Type and Content-Disposition header.
+
+| Converted output | Download format |
+| --- | --- |
+| Structured project with a directory tree or multiple files | `.zip` |
+| Valid standalone Python code, or a single valid Python file without a directory tree | `.py` |
+| Unparseable or non-Python output | `.txt` |
+
+**Why ZIP is normally downloaded:** The conversion prompt instructs Gemini to generate a FastAPI project directory tree with file headings. This structured output is packaged into a ZIP archive by default, even when a project tree contains just one parsed file. A standalone `.py` response is only produced by the backend for eligible single-file output.
+
+For a typical generated project:
+
+```text
+converted-project.zip
+├── app/
+│   ├── main.py
+│   ├── schemas.py
+│   └── services.py
+└── requirements.txt
+```
+
+The exact files depend on the AI response. The server packages the parsed files in memory, rejects unsafe archive paths, sanitizes download filenames and validates standalone Python syntax without executing it. ZIP contents are not automatically tested for correctness. Downloading existing output does not require another AI request.
+
 ### Error handling
 
 | Status | Meaning |
 | --- | --- |
-| 400 | Empty input, empty file or unsupported file extension. |
+| 400 | Empty input, empty file or invalid/unsafe download paths. |
 | 422 | Invalid request body or missing required fields. |
 | 500 | Unexpected backend or AI provider error. |
 | 503 | Configured AI models are temporarily unavailable or rate-limited. |
@@ -261,7 +312,7 @@ Response body (JSON):
 - **Framework preset:** Next.js
 - **Root directory:** `twotothree`
 - **Build command:** `npm run build`
-- **Environment variables:** None required by the documented hardcoded API configuration.
+- **Environment variables:** Optional `NEXT_PUBLIC_API_URL` to override the production Render API URL.
 
 Ensure the deployed frontend origin is allowed in the backend CORS configuration. Update the existing frontend API URLs if the Render service URL changes.
 
@@ -279,10 +330,10 @@ Run these inside `twotothree/`:
 ## Limitations
 
 - AI-generated code can contain errors or behavioral differences. Review and test all output before using it in production.
-- Conversion depends on Gemini availability, quotas, and the backend service.
-- Only Python source files are supported by the documented upload endpoint.
+- Conversion currently depends on Gemini availability, quotas, and the backend service. Groq and NVIDIA fallback support is planned but not yet present in the inspected GitHub backend.
+- The frontend accepts `.py` uploads. Download format is determined by the shape of the generated output; a FastAPI project normally downloads as a ZIP.
 - The converter's change detection covers common patterns rather than providing a complete semantic diff.
-- Source code is transmitted to the backend and AI provider for processing. Do not submit credentials, API keys, sensitive personal data, or proprietary source code without appropriate authorization.
+- Source code is transmitted to the backend and AI provider for processing. Future fallback integrations may transmit it to additional providers. Do not submit credentials, API keys, sensitive personal data, or proprietary source code without appropriate authorization.
 
 ## Contributing
 
@@ -297,7 +348,7 @@ Please keep credentials out of commits and preserve existing API contracts unles
 
 ## License
 
-See the repository's [LICENSE](LICENSE) file for applicable licensing terms once it has been added.
+MIT licensing is intended. A root `LICENSE` file must be added by the copyright holder before representing the project as MIT-licensed.
 
 ---
 
