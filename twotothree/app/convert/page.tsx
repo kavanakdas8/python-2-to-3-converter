@@ -131,14 +131,29 @@ async function requestConversion(path: string, init: RequestInit): Promise<strin
   return data.converted_code;
 }
 
+function getDownloadFilename(response: Response): string {
+  const disposition = response.headers.get("Content-Disposition") ?? "";
+  const match = disposition.match(/filename="?([^";\r\n]+)"?/i);
+  if (match?.[1]) {
+    const cleaned = match[1].replace(/[\\/]/g, "").trim();
+    if (cleaned) return cleaned;
+  }
+  const contentType = response.headers.get("Content-Type") ?? "";
+  if (contentType.includes("application/zip")) return "converted-project.zip";
+  if (contentType.includes("text/x-python")) return "converted.py";
+  return "converted.txt";
+}
+
 const toolbarButton =
   "text-xs px-2.5 py-1.5 text-white/60 hover:text-white hover:bg-white/[0.06] rounded-md transition-colors flex items-center gap-1.5 disabled:opacity-40 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-cyan-400";
 
 export default function ConvertPage() {
   const [inputCode, setInputCode] = useState("");
   const [outputCode, setOutputCode] = useState("");
+  const [sourceFilename, setSourceFilename] = useState<string | null>(null);
   const [activeFile, setActiveFile] = useState(0);
   const [isBusy, setIsBusy] = useState(false);
+  const [isDownloading, setIsDownloading] = useState(false);
   const [isSlow, setIsSlow] = useState(false);
   const [error, setError] = useState<ConvertError | null>(null);
   const [copied, setCopied] = useState(false);
@@ -167,10 +182,12 @@ export default function ConvertPage() {
       if (job.type === "file") {
         source = await job.file.text();
         setInputCode(source);
+        setSourceFilename(job.file.name);
         const formData = new FormData();
         formData.append("file", job.file);
         result = await requestConversion("/convert-file", { method: "POST", body: formData });
       } else {
+        setSourceFilename(null);
         result = await requestConversion("/convert", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -215,18 +232,63 @@ export default function ConvertPage() {
     }
   };
 
-  const handleDownload = () => {
-    if (!current) return;
-    const url = URL.createObjectURL(new Blob([current.content + "\n"], { type: "text/plain" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = current.path.includes(".") ? current.path.split("/").pop()! : "project-structure.txt";
-    link.click();
-    URL.revokeObjectURL(url);
+  const handleDownload = async () => {
+    if (!outputCode.trim() || isDownloading) return;
+    setIsDownloading(true);
+    setError(null);
+
+    try {
+      let response: Response;
+      try {
+        response = await fetch(`${API_URL}/download`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            code: outputCode,
+            ...(sourceFilename ? { filename: sourceFilename } : {}),
+          }),
+        });
+      } catch {
+        throw new Error("Couldn't reach the server to prepare your download. Please try again.");
+      }
+
+      if (response.status === 503 || response.status === 429) {
+        throw new Error("The server is busy right now. Wait a few seconds, then try again.");
+      }
+      if (!response.ok) {
+        const data = await response.json().catch(() => null);
+        const isServerError = response.status >= 500;
+        const detail = !isServerError && typeof data?.detail === "string" ? data.detail : null;
+        throw new Error(detail ?? "Failed to generate the download file. Please try again.");
+      }
+
+      const blob = await response.blob();
+      if (!blob.size) {
+        throw new Error("The server returned an empty file. Please try again.");
+      }
+
+      const filename = getDownloadFilename(response);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      setError({
+        message: err instanceof Error ? err.message : "Failed to download code. Please try again.",
+        retry: null,
+      });
+    } finally {
+      setIsDownloading(false);
+    }
   };
 
   const replaceInput = (code: string) => {
     setInputCode(code);
+    setSourceFilename(null);
     resetResult();
   };
 
@@ -295,7 +357,7 @@ export default function ConvertPage() {
                     className="sr-only"
                   />
                   <Upload className="w-3.5 h-3.5" />
-                  Upload .py
+                  Upload
                 </label>
                 <button
                   type="button"
@@ -379,9 +441,18 @@ export default function ConvertPage() {
             <div className={panelHeader}>
               <span className="text-xs font-mono text-neutral-300 whitespace-nowrap">Python 3</span>
               <div className="flex items-center gap-1">
-                <button type="button" onClick={handleDownload} disabled={!current} className={toolbarButton}>
-                  <Download className="w-3.5 h-3.5" />
-                  Download
+                <button
+                  type="button"
+                  onClick={handleDownload}
+                  disabled={!outputCode.trim() || isBusy || isDownloading}
+                  className={`${toolbarButton} whitespace-nowrap`}
+                >
+                  {isDownloading ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" />
+                  )}
+                  {isDownloading ? "Downloading..." : "Download Code"}
                 </button>
                 <button type="button" onClick={handleCopy} disabled={!current} className={toolbarButton}>
                   {copied ? <Check className="w-3.5 h-3.5 text-white" /> : <Copy className="w-3.5 h-3.5" />}
@@ -406,8 +477,8 @@ export default function ConvertPage() {
                       setCopied(false);
                     }}
                     className={`px-3 py-2 text-xs font-mono whitespace-nowrap border-b-2 transition-colors ${i === activeFile
-                        ? "border-cyan-400 text-white"
-                        : "border-transparent text-white/60 hover:text-white"
+                      ? "border-cyan-400 text-white"
+                      : "border-transparent text-white/60 hover:text-white"
                       }`}
                   >
                     {file.path}
